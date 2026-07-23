@@ -1,0 +1,6 @@
+# Core generation pipeline uses only the Python standard library (3.9+).
+# Nothing here is required to RUN build_dataset.py — kept minimal on purpose so
+# teammates hit zero environment-setup errors in Colab / A100 machines.
+
+# Dev / verification only:
+pytest>=7.0        # tests/test_invariants.py

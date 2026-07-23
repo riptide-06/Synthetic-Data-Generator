@@ -1,0 +1,25 @@
+# --- Datasets ---------------------------------------------------------------
+# Ignore generated .jsonl by default, but TRACK the shipped 5k dataset so the
+# team can pull it directly without regenerating.
+data/*.jsonl
+!data/staleness_5k.jsonl
+!data/.gitkeep
+
+# --- Python -----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# --- Virtual environments ---------------------------------------------------
+.venv/
+venv/
+env/
+ENV/
+
+# --- Temp / OS / editor -----------------------------------------------------
+*.tmp
+*.log
+.DS_Store
+.idea/
+.vscode/
