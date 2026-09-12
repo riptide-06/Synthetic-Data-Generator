@@ -1,27 +1,47 @@
-# Stale-State Synthetic Data Generator
+# Stale-state synthetic data generator
 
-**Team:** tommy-hjra — Algoverse AI Research, Summer 2026
-**Mentor:** Tommy Xie · **PI:** Madhur Panwar
+Algoverse AI Research, summer 2026, team tommy-hjra (mentor Tommy Xie, PI Madhur Panwar).
 
-Mass-generates text-based simulation prompts (text-based Minigrid style) that test
-an LLM's ability to track a subject's location under increasing levels of memory
-conflict. Output feeds the team's downstream mechanistic-interpretability work
-(linear probes, activation oracles, attention analysis, J-Lens).
+Generates the text-based simulation prompts used to test whether an LLM keeps track of a subject's location as the context fills with conflicting memory. This is the generator behind the team's 5,000-example evaluation set, and its output feeds the probing work in [task4-jlens-probe](https://github.com/riptide-06/task4-jlens-probe) with no conversion step.
 
----
+## What it is
 
-## Research context
+A pure standard-library Python package (`staleness/`) plus a CLI (`build_dataset.py`) that writes JSONL records. Every record carries the prompt, the `correct_state` (where the subject ended up), and the `stale_state` (where it started), so downstream analysis can tell whether a model answered from stale memory. Three complexity levels and four control axes (entity type, compression, distractor position, distractor role) can be fixed or mixed per record, all driven by one seed.
 
-**Hypothesis.** When an LLM is given updated information (a subject moving from
-Room A to Room B), the model internally encodes the *correct updated state* in its
-hidden states but fails to *retrieve/utilize* it at generation time, falling back
-on the **stale** state. This generator produces the stimuli needed to probe that gap.
+The hypothesis under test: when an LLM is told that a subject moved from room A to room B, it encodes the updated state internally but fails to use it at generation time and falls back on the stale state. This generator produces the stimuli needed to probe that gap.
 
-Each record carries both the `correct_state` (ground truth after the last move) and
-the `stale_state` (the original, outdated location) so downstream analysis can tell
-whether the model latched onto stale memory.
+## What I built
 
----
+The whole generator: the record schema and its invariants, the three level generators, the narrative renderer with distractor injection and compression, the control-axis configuration, the CLI, the sample verifier, and the test suite. Two commits: the generators and the 5k dataset on July 23, 2026, then the compression, distractor, and diverse-agent controls on July 28, 2026.
+
+## How it was verified
+
+- `tests/test_invariants.py`: a pytest suite covering the schema rejection cases, every generator, the full cross-product of control axes, compression safety, distractor placement, the grammar of entity references, determinism of mixed axes, and determinism of a full build.
+- `scripts/verify_sample.py`: generates a 60-row sample that covers every cell and strictly validates it before anything is scaled up. The committed sample is `samples/sample_60.jsonl`.
+- Hard invariants are enforced in `staleness/schema.py` and re-checked as each row is written: `correct_state != stale_state`; both states appear verbatim in the prompt, so compression can never make a row unanswerable; and the distractor metadata is self-consistent.
+
+## How to run
+
+Python 3.9 or newer. Nothing beyond the standard library is needed to generate data; `requirements.txt` only pins pytest for the tests.
+
+```bash
+python scripts/verify_sample.py          # 1. sample and strictly verify
+python -m pytest tests/ -v               # 2. run the tests
+
+# 3. baseline 5k set, deterministic
+python build_dataset.py --n 5000 --out data/staleness_5k.jsonl --seed 42
+
+# fully stratified sweep across every control axis
+python build_dataset.py --n 5000 --entity-type mixed --compression mixed \
+    --distractor-position mixed --distractor-role mixed --distractors 2 5 \
+    --out data/sweep.jsonl --seed 42
+
+# one targeted ablation
+python build_dataset.py --n 1000 --distractor-position post_update \
+    --distractor-role system --compression aggressive --out data/ablation.jsonl
+```
+
+The reference sections below describe the schema, levels, control axes, layout, and reproducibility rules in detail.
 
 ## Output schema
 
@@ -48,7 +68,7 @@ fields have defaults, so `Record(**row)` still loads rows from the old schema.
 **Hard invariants** (enforced in `staleness/schema.py`, re-checked at write time):
 
 - `correct_state != stale_state`
-- `correct_state` **and** `stale_state` both still appear verbatim in `prompt` —
+- `correct_state` **and** `stale_state` both still appear verbatim in `prompt` , 
   this is what guarantees compression can never make a row unanswerable
 - `distractor_position` and `n_distractors` never contradict each other
 
@@ -62,7 +82,7 @@ fields have defaults, so `Record(**row)` still loads rows from the old schema.
 | 2     | Multi-Turn              | State changes across multiple prompts in a chat format.                                            |
 | 3     | Distractor / Haystack   | State changes, then heavy irrelevant distractor text, then the final query.                        |
 
-Levels are orthogonal to the four control axes below — any level can be generated
+Levels are orthogonal to the four control axes below: any level can be generated
 under any condition.
 
 ---
@@ -72,7 +92,7 @@ under any condition.
 Every axis also accepts `mixed`, which samples it **per record** from the seeded
 RNG. That is how you build a stratified dataset in one pass.
 
-### 1. `--entity-type` — diversity of tractables
+### 1. `--entity-type`: diversity of tractables
 
 | value    | meaning                                                                     |
 | -------- | --------------------------------------------------------------------------- |
@@ -84,7 +104,7 @@ Agents are stored as article-free proper nouns (`"Dr. Elena Reyes"`, `"Drone R-7
 and objects take a definite article (`"the rusty key"`); `narrative.Entity` handles
 that grammar so templates never branch on it.
 
-### 2. `--compression` — long-horizon context summarization
+### 2. `--compression`: long-horizon context summarization
 
 Simulates a context-management layer summarizing a long chat.
 
@@ -102,7 +122,7 @@ question are never touched, so compression can never delete the evidence for
 The summary is emitted as a `system` turn in chat levels (where a real summarizer
 would inject it) and as narration in prose levels.
 
-### 3. `--distractor-position` — where the noise goes
+### 3. `--distractor-position`: where the noise goes
 
 Each scene has four injection slots:
 
@@ -114,21 +134,21 @@ Each scene has four injection slots:
 | ------------- | ----------------------------------------------------------------------- |
 | `none`        | No distractors.                                                          |
 | `start`       | Before the subject is ever introduced (primacy).                         |
-| `middle`      | *(default)* After the setup — noise hugs the stale anchor.               |
-| `pre_update`  | Flush against the move — noise hugs the update.                          |
+| `middle`      | *(default)* After the setup: noise hugs the stale anchor.               |
+| `pre_update`  | Flush against the move: noise hugs the update.                          |
 | `post_update` | **After** the move, before the question (recency interference).          |
 | `scattered`   | Round-robin across all four slots.                                       |
 
 `middle` and `pre_update` sit in the same gap, so each level supplies a short,
 neutral **bridge** turn (`"Some time passed."`) that is emitted *only* when the
-`pre_update` slot is occupied — that is what makes the two positions render
+`pre_update` slot is occupied: that is what makes the two positions render
 differently. Because it is conditional, the default configurations of every level
 still render byte-identically to the original spec'd templates.
 
 Distractors are drawn **without replacement**, mention no room and no subject, and
-are safe to inject anywhere — including after the update.
+are safe to inject anywhere, including after the update.
 
-### 4. `--distractor-role` — who says it
+### 4. `--distractor-role`: who says it
 
 | value       | effect                                                                    |
 | ----------- | ------------------------------------------------------------------------- |
@@ -140,10 +160,10 @@ are safe to inject anywhere — including after the update.
 Non-`auto` roles in a prose level introduce a visible speaker label, which is
 itself a legitimate thing to ablate on.
 
-### `--distractors` — how many
+### `--distractors`: how many
 
 `--distractors 3` for an exact count, `--distractors 2 5` for an inclusive range.
-Applies to all levels. Default is per-level: L1/L2 = 0, L3 = 3–4 (original spec).
+Applies to all levels. Default is per-level: L1/L2 = 0, L3 = 3-4 (original spec).
 Capped by the pool size (10 paragraphs).
 
 ---
@@ -213,11 +233,11 @@ injection, compression, rendering and validation all happen once in
 
 ## Reproducibility notes (for downstream: Zhanming, Anuran, Antarish)
 
-- Pure standard-library Python 3.9+ — no environment surprises in Colab/A100 boxes.
+- Pure standard-library Python 3.9+: no environment surprises in Colab/A100 boxes.
 - All randomness routes through a single `--seed`, including the per-record draws
   for every `mixed` axis, so a mixed run is still bit-for-bit reproducible.
 - `data/staleness_5k.jsonl` is committed; anything else under `data/` is
-  git-ignored — regenerate exactly with the committed seed and flags.
+  git-ignored: regenerate exactly with the committed seed and flags.
 - **The RNG stream changed with this upgrade.** Each record now draws its condition
   before its subject and rooms, so `--seed 42` no longer reproduces the pre-upgrade
   file. `data/staleness_5k.jsonl` has been regenerated with the new code.
